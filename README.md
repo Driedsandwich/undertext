@@ -1,5 +1,7 @@
 # Undertext
 
+**[Live demo](https://driedsandwich.github.io/undertext/) · [Demo video](https://youtu.be/VZKVzQJte70)**
+
 Undertext finds text that an AI agent can read in raw Markdown, HTML, and plain text even when a person cannot see it in the rendered page. It decodes hidden payloads, compares a human-readable projection with an annotated model view, scores suspicious content locally, and writes a cleaned copy. This package includes a Node CLI, a stdio MCP server, a browser-compatible TypeScript library, and a static browser app.
 
 ## Why it exists
