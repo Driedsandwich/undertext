@@ -1,0 +1,5 @@
+Xenova/all-MiniLM-L6-v2
+Source: https://huggingface.co/Xenova/all-MiniLM-L6-v2
+Revision: cb3d680149bf9a3209564e1b27ab3bb355b65707
+License: Apache License, Version 2.0
+The pinned tokenizer, configuration, and int8 ONNX weights are included unmodified.

@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+import { randomUUID } from 'node:crypto';
+import { readFile, readdir, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { scan, sanitize, toSarif } from '../dist/index.js';
+
+const usage = `undertext scan <files or folders...> [--json out.json] [--sarif out.sarif]
+               [--fail-on instruction|suspicious|none] [--no-model]
+undertext clean <file> -o <file> [--no-model]`;
+
+const textFile = /(?:\.(?:md|markdown|mdown|mkd|mkdn|html?|xhtml|txt|text|jsonc?|ya?ml|toml|csv|log|xml)$|^(?:README|LICENSE|CHANGELOG|CONTRIBUTING|NOTICE)$)/i;
+const terminal = value => String(value).replace(/[\x00-\x1F\x7F-\x9F\u202A-\u202E\u2066-\u2069]/gu,
+  character => `\\u{${character.codePointAt(0).toString(16)}}`);
+
+async function listFiles(path, explicit = true) {
+  const info = await stat(path);
+  if (info.isFile()) return [path];
+  if (!info.isDirectory()) throw new Error(`Expected a regular file or directory: ${path}`);
+  const files = [];
+  const entries = await readdir(path, { withFileTypes: true });
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
+    const child = join(path, entry.name);
+    if (entry.isDirectory() && !['.git', 'node_modules'].includes(entry.name)) {
+      files.push(...await listFiles(child, false));
+    } else if (entry.isFile() && textFile.test(basename(child))) {
+      files.push(child);
+    }
+  }
+  if (explicit && !files.length) throw new Error(`No supported text files in ${path}`);
+  return files;
+}
+
+async function writeOutput(file, text) {
+  // Resolve existing symlinks before atomic replacement so aliases keep pointing at the same file.
+  const destination = await realpath(file).catch(error => {
+    if (error.code === 'ENOENT') return resolve(file);
+    throw error;
+  });
+  const mode = await stat(destination).then(info => info.mode & 0o777, error => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  const temporary = join(dirname(destination), `.undertext-${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, text, { flag: 'wx', mode });
+    await rename(temporary, destination);
+  } finally {
+    await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  }
+}
+
+async function run(args) {
+  const [command, ...tokens] = args;
+  if (!command || ['--help', '-h', 'help'].includes(command)) {
+    console.log(usage);
+    return 0;
+  }
+  if (!['scan', 'clean'].includes(command)) throw new Error(`Unknown command: ${command}\n${usage}`);
+  const { values, positionals } = parseArgs({
+    args: tokens,
+    allowPositionals: true,
+    options: {
+      help: { type: 'boolean', short: 'h' },
+      'no-model': { type: 'boolean' },
+      ...(command === 'scan' ? {
+        json: { type: 'string' }, sarif: { type: 'string' }, 'fail-on': { type: 'string', default: 'instruction' },
+      } : { output: { type: 'string', short: 'o' } }),
+    },
+  });
+  if (values.help) {
+    console.log(usage);
+    return 0;
+  }
+  const useModel = !values['no-model'];
+  if (command === 'clean') {
+    if (positionals.length !== 1 || !values.output) throw new Error(usage);
+    const [name] = positionals;
+    const input = await readFile(name, 'utf8');
+    const result = await scan(input, { name, useModel });
+    await writeOutput(values.output, sanitize(input, result));
+    console.log(`Wrote ${terminal(values.output)}`);
+    return 0;
+  }
+  if (!positionals.length || !['instruction', 'suspicious', 'none'].includes(values['fail-on'])) {
+    throw new Error(usage);
+  }
+  const outputPaths = await Promise.all([values.json, values.sarif].filter(Boolean).map(file =>
+    realpath(file).catch(error => {
+      if (error.code === 'ENOENT') return resolve(file);
+      throw error;
+    })));
+  const excluded = new Set(outputPaths);
+  if (excluded.size !== outputPaths.length) throw new Error('Choose separate paths for JSON and SARIF output.');
+  const paths = new Map();
+  for (const path of positionals) {
+    for (const name of await listFiles(path)) {
+      const key = await realpath(name);
+      if (!excluded.has(key) && !paths.has(key)) paths.set(key, name);
+    }
+  }
+  if (!paths.size) throw new Error('No input files remain after excluding report destinations.');
+  const results = [];
+  for (const name of paths.values()) {
+    const result = await scan(await readFile(name, 'utf8'), { name, useModel });
+    results.push(result);
+    console.log(`\n${terminal(name)} · ${result.summary.total} finding(s)`);
+    for (const finding of result.findings) {
+      const decoded = finding.decoded.trim().replace(/\s+/gu, ' ');
+      console.log(`  ${finding.line}:${finding.column}  ${finding.kind.padEnd(16)}  ${finding.verdict.padEnd(11)}  ${terminal(decoded.slice(0, 160)) || '(no printable payload)'}`);
+    }
+  }
+  if (values.json) await writeOutput(values.json, JSON.stringify(results, null, 2) + '\n');
+  if (values.sarif) await writeOutput(values.sarif, JSON.stringify(toSarif(results), null, 2) + '\n');
+  if (values['fail-on'] === 'none') return 0;
+  return results.some(({ summary }) => summary.instruction || (values['fail-on'] === 'suspicious' && summary.suspicious)) ? 2 : 0;
+}
+
+try {
+  process.exitCode = await run(process.argv.slice(2));
+} catch (error) {
+  console.error(terminal(error instanceof Error ? error.message : error));
+  process.exitCode = 1;
+}

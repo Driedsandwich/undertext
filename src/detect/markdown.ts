@@ -1,0 +1,86 @@
+import { parse, preprocess, postprocess } from 'micromark';
+import { decodeHTMLStrict } from 'entities';
+import type { Detection, Piece, Range } from '../types.js';
+import { analyzeHtml } from './html.js';
+import { intersection, Source, union } from './source.js';
+
+const suppress = new Set(['definition', 'reference', 'resource', 'image', 'codeFencedFence']);
+const mapped = new Set(['data', 'autolinkProtocol', 'autolinkEmail', 'codeTextData', 'codeFlowValue']);
+const unescape = (text: string) => decodeHTMLStrict(text.replace(/\\([!-/:-@\[-`{-~])/g, '$1'));
+
+function mask(input: string, ranges: Range[]): string {
+  const chunks: string[] = [];
+  let end = 0;
+  for (const range of ranges) {
+    chunks.push(input.slice(end, range.start).replace(/[<>&]/g, '·'), input.slice(range.start, range.end));
+    end = range.end;
+  }
+  return chunks.join('') + input.slice(end).replace(/[<>&]/g, '·');
+}
+
+export function analyzeMarkdown(source: Source) {
+  const { text } = source;
+  const bom = Number(text.startsWith('\uFEFF'));
+  const events = postprocess(parse().document().write(preprocess()(text, undefined, true)));
+  const pieces: Piece[] = [];
+  const findings: Detection[] = [];
+  const html: Range[] = [];
+  const htmlPieces: Range[] = [];
+  let closed = 0;
+  let raw = 0;
+  let code = 0;
+  for (const [event, token] of events) {
+    const type = token.type;
+    const entering = event === 'enter';
+    const start = token.start.offset + bom;
+    let end = token.end.offset + bom;
+    if (type === 'htmlFlow' || type === 'htmlText') {
+      if (entering && !closed) html.push({ start, end });
+      raw += entering ? 1 : -1;
+      continue;
+    }
+    if (type === 'codeText') code += entering ? 1 : -1;
+    if (suppress.has(type)) closed += entering ? 1 : -1;
+    if (!entering || end <= start) continue;
+
+    if (type === 'lineEnding' || type === 'lineEndingBlank') {
+      end = start + (text.startsWith('\r\n', start) ? 2 : 1);
+      if (!closed) {
+        if (raw) htmlPieces.push({ start, end });
+        else pieces.push({ start, end, text: code ? ' ' : '\n' });
+      }
+      continue;
+    }
+    if (type === 'definition' || type === 'definitionTitleString' || type === 'resourceTitleString') {
+      findings.push(source.span('markdown-hidden', start, end, unescape(text.slice(start, end)),
+        type === 'definition' ? 'Markdown reference definition does not render as text.' :
+          'Markdown link title is hidden in the default rendered view.'));
+    }
+    if (closed) continue;
+    if (raw) {
+      if (type === 'htmlFlowData' || type === 'htmlTextData') htmlPieces.push({ start, end });
+    } else if (mapped.has(type)) {
+      pieces.push({ start, end, text: text.slice(start, end) });
+    } else if (type === 'characterEscape') {
+      pieces.push({ start, end, text: text.slice(start + 1, end) });
+    } else if (type === 'characterReference') {
+      pieces.push({ start, end, text: decodeHTMLStrict(text.slice(start, end)) });
+    }
+  }
+
+  if (!html.length) return { findings, pieces, excluded: [] };
+  const markup = analyzeHtml(source, mask(text, union(html)));
+  findings.push(...markup.findings);
+  const markupPieces = [...markup.pieces].sort((a, b) => a.start - b.start || a.end - b.end);
+  const rawRanges = union(htmlPieces);
+  for (const { item, start, end } of intersection(markupPieces, rawRanges)) {
+    if (item.text.length === item.end - item.start) {
+      pieces.push({ start, end, text: item.text.slice(start - item.start, end - item.start) });
+    } else if (start === item.start && end === item.end) {
+      pieces.push({ start, end, text: item.text, lineBreak: item.lineBreak });
+    }
+  }
+  return { findings, pieces, excluded: markup.excluded };
+}
+
+export const detectMarkdownHidden = (input: string) => analyzeMarkdown(new Source(input)).findings;

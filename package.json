@@ -1,0 +1,81 @@
+{
+  "name": "undertext",
+  "version": "0.1.0",
+  "description": "Find and clean text hidden from human readers in Markdown, HTML, and plain text",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./views": {
+      "types": "./dist/views.d.ts",
+      "default": "./dist/views.js"
+    },
+    "./detect": {
+      "types": "./dist/detect/index.d.ts",
+      "default": "./dist/detect/index.js"
+    },
+    "./classify": {
+      "types": "./dist/classify/index.d.ts",
+      "default": "./dist/classify/index.js"
+    }
+  },
+  "bin": {
+    "undertext": "./bin/undertext.mjs"
+  },
+  "files": [
+    "src",
+    "dist",
+    "bin",
+    "mcp",
+    "models",
+    "scripts",
+    "schema",
+    "examples",
+    "test",
+    "llms.txt",
+    "NOTES.md",
+    "tsconfig.json"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/build.mjs",
+    "train": "esbuild src/classify/embeddings.ts --bundle --packages=external --format=esm --outfile=dist/classify/embeddings.js && node scripts/train-head.mjs && npm run build",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build",
+    "build:web": "tsc -p web/tsconfig.json && vite build --config web/vite.config.ts",
+    "dev:web": "vite --config web/vite.config.ts",
+    "test:web:browser": "node web/verify.mjs",
+    "test:web": "node --import ./web/test/register.mjs --test web/test/*.test.ts"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "3.8.1",
+    "@modelcontextprotocol/sdk": "^1.26.0",
+    "bidi-js": "^1.0.3",
+    "color-name": "^2.1.0",
+    "css-tree": "^3.2.1",
+    "entities": "^6.0.1",
+    "micromark": "^4.0.2",
+    "parse5": "^7.3.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/color-name": "^2.0.0",
+    "@types/css-tree": "^2.3.11",
+    "ajv": "^8.17.1",
+    "dompurify": "^3.5.1",
+    "esbuild": "^0.27.0",
+    "hast-util-from-html": "^2.1.0",
+    "hast-util-raw": "^9.2.2",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-to-hast": "^13.2.2",
+    "playwright": "^1.61.1",
+    "typescript": "^5.9.3",
+    "vfile": "^6.0.3",
+    "vite": "^7.3.8"
+  }
+}

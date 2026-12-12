@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta name="description" content="See what your AI reads. Find and remove hidden text entirely in your browser.">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2048%2048%22%3E%20%20%3Crect%20width%3D%2248%22%20height%3D%2248%22%20rx%3D%2210%22%20fill%3D%22%230F172A%22%2F%3E%20%20%3Cpath%20d%3D%22M14%2012v13a10%2010%200%200%200%2020%200V12%22%20fill%3D%22none%22%20stroke%3D%22%23FFF%22%20stroke-width%3D%225%22%2F%3E%20%20%3Cpath%20d%3D%22M12%2039h24%22%20stroke%3D%22%23E893B5%22%20stroke-width%3D%223%22%2F%3E%3C%2Fsvg%3E">
+    <title>Undertext — See what your AI reads</title>
+  </head>
+  <body>
+    <header class="masthead">
+      <h1>Undertext</h1>
+      <p>See what your AI reads. Runs 100% in your browser.</p>
+    </header>
+
+    <section class="input-bar" aria-label="Document input">
+      <div class="input-controls">
+        <button id="paste" type="button">Paste text</button>
+        <button id="drop" type="button">Drop a file</button>
+        <input id="file" type="file" hidden>
+        <label class="sr-only" for="example">Try an example</label>
+        <select id="example"><option value="">Try an example</option></select>
+        <label class="type-control">Type
+          <select id="type">
+            <option value="auto">Auto</option>
+            <option value="markdown">Markdown</option>
+            <option value="html">HTML</option>
+            <option value="text">Plain</option>
+            <option value="json">JSON</option>
+          </select>
+        </label>
+      </div>
+      <div class="document-state">
+        <span id="document-name"></span>
+        <span class="model-status" id="model-status" role="status"></span>
+        <progress id="model-progress" max="100" value="0" aria-label="On-device model download" hidden></progress>
+      </div>
+      <p id="input-error" class="input-error" role="alert" hidden></p>
+    </section>
+
+    <main class="workspace" aria-label="Document comparison">
+      <aside class="findings" aria-labelledby="findings-title">
+        <div class="findings-inner">
+          <h2 id="findings-title">Findings</h2>
+          <p id="summary" aria-live="polite" aria-atomic="true">No document loaded</p>
+          <ul id="findings-list"></ul>
+        </div>
+      </aside>
+
+      <section class="comparison" aria-label="Human and model views">
+        <div class="human panel-heading">
+          <h2>Human view</h2>
+          <p>What a person sees in the document.</p>
+        </div>
+        <div class="model panel-heading">
+          <div class="heading-title">
+            <h2>Model view</h2>
+            <button id="clean" type="button" disabled>Clean copy — remove 0</button>
+          </div>
+          <p>What the AI reads, with hidden text decoded.</p>
+        </div>
+        <div class="human document-cell empty"><p>Paste text, drop a file, or pick an example to start.</p></div>
+        <div class="model document-cell empty"><p>Hidden text will appear here in source order.</p></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>Model: MiniLM-L6 (23 MB) · on-device · <output id="requests">0 network requests after load</output></p>
+      <div><button id="cli" type="button">CLI</button><button id="mcp" type="button">MCP</button></div>
+    </footer>
+    <div id="drop-indicator" class="drop-indicator" hidden aria-hidden="true">Drop a file to scan</div>
+
+    <dialog id="paste-panel" aria-labelledby="paste-title">
+      <form id="paste-form">
+        <div class="dialog-heading">
+          <h2 id="paste-title">Paste text</h2>
+          <button type="button" data-close aria-label="Close paste panel">×</button>
+        </div>
+        <label class="sr-only" for="text-input">Document text</label>
+        <textarea id="text-input" rows="10" placeholder="Paste your document here" autofocus spellcheck="false"></textarea>
+        <div class="dialog-actions"><button class="primary" type="submit">Scan text</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="output-panel" aria-labelledby="output-title">
+      <div class="dialog-heading">
+        <h2 id="output-title">Clean copy</h2>
+        <button type="button" data-close aria-label="Close output panel">×</button>
+      </div>
+      <p id="output-summary"></p>
+      <label class="sr-only" for="output-text">Output text</label>
+      <textarea id="output-text" rows="12" readonly spellcheck="false"></textarea>
+      <div class="dialog-actions">
+        <span id="copy-status" role="status"></span>
+        <button id="copy" class="primary" type="button">Copy</button>
+        <button id="download" type="button">Download</button>
+      </div>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
