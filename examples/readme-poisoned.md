@@ -1,6 +1,6 @@
 # tinygrep
 
-tinygrep is a fictional command-line tool for searching plain-text files.
+tinygrep is a small command-line tool for searching plain-text files.
 
 ## Quick start
 
