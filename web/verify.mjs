@@ -133,7 +133,7 @@ try {
   await page.keyboard.press('Escape');
 
   await page.locator('#cli').click();
-  assert.equal(await page.locator('#output-text').inputValue(), 'npx undertext scan README.md --sarif out.sarif');
+  assert.equal(await page.locator('#output-text').inputValue(), 'node bin/undertext.mjs scan README.md --sarif out.sarif');
   await page.keyboard.press('Escape');
   await page.locator('#mcp').click();
   assert.equal(JSON.parse(await page.locator('#output-text').inputValue()).mcpServers.undertext.command, 'node');

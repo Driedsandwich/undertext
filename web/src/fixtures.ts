@@ -16,5 +16,5 @@ function extract(section: string, pattern: RegExp): string {
   return match[1];
 }
 
-export const cliCommand = extract('CLI', /^(npx undertext scan README\.md --sarif out\.sarif)$/m);
+export const cliCommand = extract('CLI', /^(node bin\/undertext\.mjs scan README\.md --sarif out\.sarif)$/m);
 export const mcpConfig = extract('MCP', /```json\n([\s\S]+?)\n```/);
