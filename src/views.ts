@@ -105,7 +105,7 @@ function anchorOmissions(view: TextView, findings: readonly Detection[]) {
       anchors.push({ start, end, viewStart: offset, viewEnd: offset });
     }
   }
-  view.mapping.push(...anchors);
+  for (const anchor of anchors) view.mapping.push(anchor);
   view.mapping.sort((a, b) => a.viewStart - b.viewStart || a.start - b.start);
 }
 

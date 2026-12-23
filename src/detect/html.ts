@@ -157,7 +157,7 @@ export function analyzeHtml(source: Source, input = source.text) {
         const raw = node.parentNode && isElement(node.parentNode) && rawText.has(node.parentNode.tagName);
         const textPieces = htmlTextPieces(input, start, end, !raw);
         const aligns = textPieces.map(piece => piece.text).join('') === node.value;
-        if (aligns) pieces.push(...textPieces.map(piece => ({ ...piece, pre: style.pre })));
+        if (aligns) for (const piece of textPieces) pieces.push({ ...piece, pre: style.pre });
         else pieces.push({ start, end, text: node.value, pre: style.pre });
       }
     } else {

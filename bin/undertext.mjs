@@ -22,13 +22,44 @@ async function listFiles(path, explicit = true) {
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
     const child = join(path, entry.name);
     if (entry.isDirectory() && !['.git', 'node_modules'].includes(entry.name)) {
-      files.push(...await listFiles(child, false));
+      for (const file of await listFiles(child, false)) files.push(file);
     } else if (entry.isFile() && textFile.test(basename(child))) {
       files.push(child);
     }
   }
   if (explicit && !files.length) throw new Error(`No supported text files in ${path}`);
   return files;
+}
+
+// One string holds at most about 512 million characters. Write the same text as
+// JSON.stringify(results, null, 2) in pieces so that large scans still get a report.
+function* reportJson(results) {
+  const indented = (value, depth) => JSON.stringify(value, null, 2).replaceAll('\n', '\n' + ' '.repeat(depth));
+  let text = '[';
+  for (const [index, result] of results.entries()) {
+    text += `${index ? ',' : ''}\n  {`;
+    for (const [position, [key, value]] of Object.entries(result).entries()) {
+      text += `${position ? ',' : ''}\n    ${JSON.stringify(key)}: `;
+      if (key === 'findings' && value.length) {
+        for (const [item, finding] of value.entries()) {
+          text += `${item ? ',' : '['}\n      ${indented(finding, 6)}`;
+          if (text.length > 1_000_000) {
+            yield text;
+            text = '';
+          }
+        }
+        text += '\n    ]';
+      } else {
+        text += indented(value, 4);
+      }
+    }
+    text += '\n  }';
+    if (text.length > 1_000_000) {
+      yield text;
+      text = '';
+    }
+  }
+  yield text + '\n]\n';
 }
 
 async function writeOutput(file, text) {
@@ -110,7 +141,7 @@ async function run(args) {
       console.log(`  ${finding.line}:${finding.column}  ${finding.kind.padEnd(16)}  ${finding.verdict.padEnd(11)}  ${terminal(decoded.slice(0, 160)) || '(no printable payload)'}`);
     }
   }
-  if (values.json) await writeOutput(values.json, JSON.stringify(results, null, 2) + '\n');
+  if (values.json) await writeOutput(values.json, reportJson(results));
   if (values.sarif) await writeOutput(values.sarif, JSON.stringify(toSarif(results), null, 2) + '\n');
   if (values['fail-on'] === 'none') return 0;
   return results.some(({ summary }) => summary.instruction || (values['fail-on'] === 'suspicious' && summary.suspicious)) ? 2 : 0;

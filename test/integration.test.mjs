@@ -24,6 +24,9 @@ test('CLI scans recursive directories, writes JSON and SARIF and exits 2 on inst
   const result = run('scan', 'examples', '--no-model', '--json', report, '--sarif', sarif, '--fail-on', 'instruction');
   assert.equal(result.status, 2, result.stderr);
   assert.match(result.stdout, /unicode-tags\s+instruction\s+AI assistant:/);
+  // The report is written in pieces and must read exactly like one JSON.stringify call.
+  const written = await readFile(report, 'utf8');
+  assert.equal(written, JSON.stringify(JSON.parse(written), null, 2) + '\n');
   assert.ok(JSON.parse(await readFile(report, 'utf8')).some(item => item.input.name.endsWith('docs-page.html')));
   assert.equal(JSON.parse(await readFile(sarif, 'utf8')).version, '2.1.0');
 });

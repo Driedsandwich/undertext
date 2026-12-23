@@ -1,8 +1,26 @@
 import { parse, preprocess, postprocess } from 'micromark';
 import { decodeHTMLStrict } from 'entities';
+import { EditMap } from 'micromark-util-edit-map';
 import type { Detection, Piece, Range } from '../types.js';
 import { analyzeHtml } from './html.js';
 import { intersection, Source, union } from './source.js';
+
+// micromark applies one edit each time a list or quote ends. EditMap 1.0.0 copies every
+// event of the document for that edit, so long documents take quadratic time. The events
+// before the first edit never move: keep them in place and rebuild only what follows.
+EditMap.prototype.consume = function consume(events) {
+  this.map.sort((a, b) => a[0] - b[0]);
+  const tail: (typeof events)[] = [];
+  for (const [at, remove, add] of [...this.map].reverse()) {
+    tail.push(events.slice(at + remove), add);
+    events.length = at;
+  }
+  for (const slice of tail.reverse()) {
+    for (const event of slice) events.push(event);
+  }
+  this.map.length = 0;
+  this.index.clear();
+};
 
 const suppress = new Set(['definition', 'reference', 'resource', 'image', 'codeFencedFence']);
 const mapped = new Set(['data', 'autolinkProtocol', 'autolinkEmail', 'codeTextData', 'codeFlowValue']);
@@ -70,7 +88,7 @@ export function analyzeMarkdown(source: Source) {
 
   if (!html.length) return { findings, pieces, excluded: [] };
   const markup = analyzeHtml(source, mask(text, union(html)));
-  findings.push(...markup.findings);
+  for (const finding of markup.findings) findings.push(finding);
   const markupPieces = [...markup.pieces].sort((a, b) => a.start - b.start || a.end - b.end);
   const rawRanges = union(htmlPieces);
   for (const { item, start, end } of intersection(markupPieces, rawRanges)) {
