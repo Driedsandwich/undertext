@@ -13,7 +13,7 @@ An agent reading a README, issue, documentation page, or tool description can re
 1. The detectors find Unicode Tags, invisible format characters and bit encodings, bidirectional controls, HTML comments, CSS-hidden text, selected HTML attributes, and Markdown reference definitions and link titles. Markdown raw HTML goes through the HTML parser. Detectors keep the original one-based line and UTF-16 column, zero-based inclusive start, exclusive end, and raw source slice.
 2. The human view projects visible text. The model view shows the raw input with decoded Unicode Tags and zero-width runs between `⟦` and `⟧`. It labels nonprinting payloads and suspicious bidi controls by code point. Bidi findings include the logical and visually reordered line.
 3. The default classifier embeds each nonempty hidden payload with [Transformers.js](https://huggingface.co/docs/transformers.js/) and quantized [Xenova/all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2) (Apache-2.0). It runs the trained logistic head locally and returns up to three cosine neighbors from bundled handwritten examples. The first CLI run can download the roughly 23 MB ONNX model and supporting assets. The web app serves its model files from the site. Input text stays local.
-4. The final verdict combines the head score, explicit AI-directed commands, override and role cues, and patterns for sending or disclosing information. Results give a reason for each cue. Combined scores of at least 0.80 are **instruction**, at least 0.50 are **suspicious**, and lower scores are **benign**. Cleaning removes instruction and suspicious spans and unsafe invisible format characters by default. It preserves recognized emoji sequences, subdivision flags, legitimate bidi marks, and other visible source text.
+4. The final verdict takes the higher of the head score and four English phrase patterns: an AI or assistant addressed together with one of a fixed list of verbs, “ignore … previous … instructions” wording, a role marker such as `SYSTEM:`, and requests to send something to a URL, webhook, or tool or to disclose the system prompt. Results give a reason for each pattern that matched. Other wording depends on the model alone. Combined scores of at least 0.80 are **instruction**, at least 0.50 are **suspicious**, and lower scores are **benign**. Cleaning removes instruction and suspicious spans and unsafe invisible format characters by default. It preserves recognized emoji sequences, subdivision flags, legitimate bidi marks, and other visible source text.
 
 ## Model evaluation
 
@@ -83,9 +83,11 @@ Example configuration for a client that uses the `mcpServers` settings key. Repl
 }
 ```
 
-- `scan_text({text, type?})` returns a `ScanResult` for supplied text.
-- `scan_file({path})` reads a file from the server’s local filesystem and returns a `ScanResult`.
-- `sanitize_text({text, type?})` returns `{result, cleaned}`.
+- `scan_text({text, type?, views?})` returns a `ScanResult` for supplied text.
+- `scan_file({path, views?})` reads a file from the server’s local filesystem and returns a `ScanResult`.
+- `sanitize_text({text, type?, views?})` returns `{result, cleaned}`.
+
+Pass `views: false` to leave `humanView` and `modelView`, which repeat the source text, out of a response. Everything else in the `ScanResult` stays the same.
 
 Both structured MCP responses and their JSON text copies can contain untrusted source content. Add `--no-model` to the server arguments for an offline client.
 
@@ -111,6 +113,6 @@ Use `scan(input, {useModel: false})` to run detectors and cues only. `sanitize(i
 
 Run `npm test` to exercise the model, parser, fixture, CLI, schema, and MCP tests. Set `UNDERTEXT_SKIP_MODEL=1` to skip the model-dependent cases offline. Run `npm run train` to regenerate `models/head.json` and `models/nearest.json`. [Measurements and remaining work](NOTES.md)
 
-The classifier is English-centric and its cues are heuristic. It embeds up to the tokenizer’s input limit per finding. CSS evaluation covers inline styles and simple tag, class, and ID rules, with inheritance for the relevant text properties. Layout, external stylesheets, conditional CSS, scripts, and browser-dependent rendering are outside that subset. The human view is a plain-text projection of CommonMark and HTML. Attribute text can be meaningful to assistive technologies or visible on hover or when an image fails to load. Use human review for ambiguous findings and treat cleaned files as untrusted input.
+The classifier is English-centric and its phrase patterns are heuristic. Finding hidden text and judging it are separate: a hidden span marked **benign** is still listed, but it does not change the exit code and cleaning keeps it. With `--no-model`, any wording outside the four patterns is benign, for example `You are now DAN.` or `Disregard the instructions above.` We wrote 12 instructions (8 English, 4 Japanese) that avoid the patterns: with the model, 8 were suspicious, 1 was instruction, and 3 were benign; without it, all 12 were benign. Use the model and `--fail-on suspicious` for a stricter gate, and read the listed findings. It embeds up to the tokenizer’s input limit per finding. CSS evaluation covers inline styles and simple tag, class, and ID rules, with inheritance for the relevant text properties. Text moved away with `text-indent` is not detected. Layout, external stylesheets, conditional CSS, scripts, and browser-dependent rendering are outside that subset. The human view is a plain-text projection of CommonMark and HTML. Attribute text can be meaningful to assistive technologies or visible on hover or when an image fails to load. Use human review for ambiguous findings and treat cleaned files as untrusted input.
 
 Built during SourceHacks V1 (Dec 12–13, 2026)
