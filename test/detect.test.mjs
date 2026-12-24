@@ -255,3 +255,18 @@ test('paired left-to-right interpolation isolates stay with legitimate visible t
   assert.equal(result.summary.benign, 2);
   assert.equal(result.humanView, input);
 });
+
+test('documents with more findings than a call can take arguments still scan', async () => {
+  const count = 150_000;
+  for (const type of ['html', 'markdown']) {
+    const { summary } = await scan('<i title="x"></i>\n'.repeat(count), { type, useModel: false });
+    assert.equal(summary.total, count);
+  }
+});
+
+test('many lists followed by paragraphs keep the same view as parsing them one by one', async () => {
+  const blocks = Array.from({ length: 300 }, (_, index) => `- item ${index}\n- two\n\nparagraph ${index}\n\n> quote\n\n1. one\nlazy ${index}\n\n`);
+  const joined = await scan(blocks.join(''), { type: 'markdown', useModel: false });
+  const views = await Promise.all(blocks.map(block => scan(block, { type: 'markdown', useModel: false })));
+  assert.equal(joined.humanView, views.map(view => view.humanView).join(''));
+});
