@@ -156,3 +156,23 @@ test('CLI refuses to replace an explicit scan input with a report', async t => {
     assert.match(result.stderr, /report destination is also an explicit input/i);
   }
 });
+
+test('CLI can write a report at a symlink whose target directory was removed', async t => {
+  const dir = await temp(t);
+  const output = join(dir, 'latest.json');
+  await mkdir(join(dir, 'previous-run'));
+  try {
+    await symlink('previous-run/report.json', output, 'file');
+  } catch (error) {
+    if (process.platform === 'win32' && error.code === 'EPERM') {
+      t.skip('Creating a file symlink requires additional privileges');
+      return;
+    }
+    throw error;
+  }
+  await rm(join(dir, 'previous-run'), { recursive: true });
+
+  const result = run('scan', 'examples/clean-readme.md', '--no-model', '--json', output);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(await readFile(output, 'utf8')).map(item => item.input.name), ['examples/clean-readme.md']);
+});
