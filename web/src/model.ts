@@ -1,6 +1,7 @@
 import { env } from '@huggingface/transformers';
+import { z } from 'zod';
 import { loadExtractor } from '../../src/classify/embeddings.js';
-import { createClassifier, type Head, type TrainingExample } from '../../src/classify/scoring.js';
+import { createClassifier } from '../../src/classify/scoring.js';
 
 const site = new URL(import.meta.env.BASE_URL, location.href);
 const models = new URL('models/', site);
@@ -12,10 +13,22 @@ const expected = new Map([
 ]);
 const modelBytes = [...expected.values()].reduce((sum, bytes) => sum + bytes, 0);
 
-async function getJson<T>(file: string): Promise<T> {
+const miniLmVector = z.array(z.number().finite()).length(384);
+const headSchema = z.object({
+  weights: miniLmVector,
+  bias: z.number().finite(),
+  threshold: z.number().min(0).max(1),
+});
+const examplesSchema = z.array(z.object({
+  text: z.string(),
+  label: z.enum(['benign', 'instruction']),
+  vector: miniLmVector,
+}));
+
+async function getJson<T>(file: string, schema: z.ZodType<T>): Promise<T> {
   const response = await fetch(new URL(file, models));
   if (!response.ok) throw new Error(`Could not load ${file} (HTTP ${response.status})`);
-  return await response.json() as T;
+  return schema.parse(await response.json());
 }
 
 export async function loadBrowserModel(progress: (value: number) => void) {
@@ -29,8 +42,8 @@ export async function loadBrowserModel(progress: (value: number) => void) {
 
   const loaded = new Map<string, number>();
   const [head, examples] = await Promise.all([
-    getJson<Head>('head.json'),
-    getJson<TrainingExample[]>('nearest.json'),
+    getJson('head.json', headSchema),
+    getJson('nearest.json', examplesSchema),
   ]);
   await loadExtractor(event => {
     if ((event.status !== 'progress' && event.status !== 'done') || !expected.has(event.file)) return;

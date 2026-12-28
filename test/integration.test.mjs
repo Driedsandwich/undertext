@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -45,6 +45,42 @@ test('CLI reports usage and input errors with exit code 1', () => {
   assert.equal(run('scan', 'missing-file.md', '--no-model').status, 1);
   assert.equal(run('scan', 'examples/clean-readme.md', '--no-model').status, 0);
   assert.equal(run('--help').status, 0);
+});
+
+test('CLI rejects report paths that alias each other before either file exists', async t => {
+  const dir = await temp(t);
+  const input = join(dir, 'notes.md');
+  const reports = join(dir, 'reports');
+  const alias = join(dir, 'alias');
+  const report = join(reports, 'scan.json');
+  await writeFile(input, '# Original notes\n');
+  await mkdir(reports);
+  await symlink(reports, alias, 'junction');
+  const result = run('scan', input, '--no-model', '--json', report, '--sarif', join(alias, 'scan.json'));
+  const written = await readFile(report, 'utf8').then(text => JSON.parse(text).version ?? 'JSON report', error => error.code);
+  assert.equal(written, 'ENOENT', 'Conflicting report destinations must not write either report');
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /choose separate paths for JSON and SARIF output/i);
+});
+
+test('CLI rejects a report symlink pointing to its other not-yet-created report', async t => {
+  const dir = await temp(t);
+  const report = join(dir, 'scan.json');
+  const alias = join(dir, 'alias.sarif');
+  try {
+    await symlink('scan.json', alias, 'file');
+  } catch (error) {
+    if (process.platform === 'win32' && error.code === 'EPERM') {
+      t.skip('Creating a file symlink requires additional privileges');
+      return;
+    }
+    throw error;
+  }
+  const result = run('scan', 'examples/clean-readme.md', '--no-model', '--json', report, '--sarif', alias);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /choose separate paths for JSON and SARIF output/i);
+  await assert.rejects(readFile(report), { code: 'ENOENT' });
+  assert.equal(await readlink(alias), 'scan.json');
 });
 
 test('CLI clean writes cleaned text and supports explicit in-place output', async t => {
@@ -104,4 +140,19 @@ test('CLI repeat scans exclude their own JSON report', async t => {
   assert.equal(run(...args).status, 0);
   const results = JSON.parse(await readFile(report, 'utf8'));
   assert.deepEqual(results.map(result => result.input.name), [input]);
+});
+
+test('CLI refuses to replace an explicit scan input with a report', async t => {
+  const dir = await temp(t);
+  const input = join(dir, 'notes.md');
+  const other = join(dir, 'other.md');
+  const original = '# Original notes\n\n日本語と絵文字 🙂\n';
+  await writeFile(input, original);
+  await writeFile(other, '# Other notes\n');
+  for (const format of ['--json', '--sarif']) {
+    const result = run('scan', input, other, format, input, '--no-model');
+    assert.equal(await readFile(input, 'utf8'), original);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /report destination is also an explicit input/i);
+  }
 });

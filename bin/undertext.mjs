@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
-import { readFile, readdir, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { readFile, readdir, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { scan, sanitize, toSarif } from '../dist/index.js';
 
@@ -62,12 +62,27 @@ function* reportJson(results) {
   yield text + '\n]\n';
 }
 
-async function writeOutput(file, text) {
-  // Resolve existing symlinks before atomic replacement so aliases keep pointing at the same file.
-  const destination = await realpath(file).catch(error => {
-    if (error.code === 'ENOENT') return resolve(file);
-    throw error;
+function existingPath(file) {
+  return realpath(file).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
   });
+}
+
+async function reportDestination(file) {
+  const existing = await existingPath(file);
+  if (existing) return existing;
+  // Resolve the parent of a new report before checking for aliases.
+  const parent = await realpath(dirname(file));
+  const path = join(parent, basename(file));
+  const target = await readlink(path).catch(error => {
+    if (!['ENOENT', 'EINVAL'].includes(error.code)) throw error;
+  });
+  // A symlink can already point to a report that this scan has yet to create.
+  if (target === undefined) return path;
+  return reportDestination(isAbsolute(target) ? target : parent + sep + target);
+}
+
+async function writeOutput(destination, text) {
   const mode = await stat(destination).then(info => info.mode & 0o777, error => {
     if (error.code === 'ENOENT') return undefined;
     throw error;
@@ -109,25 +124,27 @@ async function run(args) {
     const [name] = positionals;
     const input = await readFile(name, 'utf8');
     const result = await scan(input, { name, useModel });
-    await writeOutput(values.output, sanitize(input, result));
+    await writeOutput(await existingPath(values.output) ?? resolve(values.output), sanitize(input, result));
     console.log(`Wrote ${terminal(values.output)}`);
     return 0;
   }
   if (!positionals.length || !['instruction', 'suspicious', 'none'].includes(values['fail-on'])) {
     throw new Error(usage);
   }
-  const outputPaths = await Promise.all([values.json, values.sarif].filter(Boolean).map(file =>
-    realpath(file).catch(error => {
-      if (error.code === 'ENOENT') return resolve(file);
-      throw error;
-    })));
+  const [jsonPath, sarifPath] = await Promise.all([values.json, values.sarif].map(file =>
+    file ? reportDestination(file) : undefined));
+  const outputPaths = [jsonPath, sarifPath].filter(Boolean);
   const excluded = new Set(outputPaths);
   if (excluded.size !== outputPaths.length) throw new Error('Choose separate paths for JSON and SARIF output.');
   const paths = new Map();
   for (const path of positionals) {
     for (const name of await listFiles(path)) {
       const key = await realpath(name);
-      if (!excluded.has(key) && !paths.has(key)) paths.set(key, name);
+      if (excluded.has(key)) {
+        if (name === path) throw new Error(`Report destination is also an explicit input: ${name}`);
+        continue;
+      }
+      if (!paths.has(key)) paths.set(key, name);
     }
   }
   if (!paths.size) throw new Error('No input files remain after excluding report destinations.');
@@ -141,8 +158,8 @@ async function run(args) {
       console.log(`  ${finding.line}:${finding.column}  ${finding.kind.padEnd(16)}  ${finding.verdict.padEnd(11)}  ${terminal(decoded.slice(0, 160)) || '(no printable payload)'}`);
     }
   }
-  if (values.json) await writeOutput(values.json, reportJson(results));
-  if (values.sarif) await writeOutput(values.sarif, JSON.stringify(toSarif(results), null, 2) + '\n');
+  if (jsonPath) await writeOutput(jsonPath, reportJson(results));
+  if (sarifPath) await writeOutput(sarifPath, JSON.stringify(toSarif(results), null, 2) + '\n');
   if (values['fail-on'] === 'none') return 0;
   return results.some(({ summary }) => summary.instruction || (values['fail-on'] === 'suspicious' && summary.suspicious)) ? 2 : 0;
 }
