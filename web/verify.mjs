@@ -178,6 +178,23 @@ try {
     'Clean download preserves the UTF-8 BOM and CRLF');
   await page.keyboard.press('Escape');
 
+  await page.locator('#file').setInputFiles({
+    name: 'with-bom.md', mimeType: 'text/markdown', buffer: Buffer.from('\uFEFF# 日本語\r\n\r\n**強調**\r\n'),
+  });
+  await page.waitForFunction(() => document.querySelector('#document-name').textContent === 'with-bom.md');
+  assert.equal(await page.locator('.human.document-text h1').textContent(), '日本語');
+  assert.equal(await page.locator('.human.document-text strong').textContent(), '強調');
+
+  await page.locator('#file').setInputFiles({
+    name: 'with-bom.json', mimeType: 'application/json', buffer: Buffer.from('\uFEFF{"label":"日本語 Ａ🙂"}\r\n'),
+  });
+  await page.waitForFunction(() => document.querySelector('#document-name').textContent === 'with-bom.json');
+  await page.locator('#clean').click();
+  await page.locator('#copy').click();
+  await page.waitForFunction(() => document.querySelector('#copy-status').textContent === 'Copied');
+  assert.deepEqual(JSON.parse(await page.evaluate(() => navigator.clipboard.readText())), { label: '日本語 Ａ🙂' });
+  await page.keyboard.press('Escape');
+
   await page.evaluate(() => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File(['Text from a drop'], 'drop.txt', { type: 'text/plain' }));
@@ -238,6 +255,43 @@ try {
   await pending.page.locator('#clean').click();
   assert.equal(await pending.page.locator('#output-text').inputValue(), '<p>Visible</p>');
   await pending.context.close();
+
+  const overlap = await pageWithMonitor();
+  let releaseOverlapHead;
+  const overlapHead = new Promise(resolve => { releaseOverlapHead = resolve; });
+  await overlap.page.route('**/models/head.json', async route => {
+    await overlapHead;
+    await route.fulfill({ json: { weights: Array(384).fill(0), bias: 2, threshold: 0.5 } });
+  });
+  try {
+    await overlap.page.goto(site);
+    for (const [input, visible, cleaned] of [
+      ['<p title="\u{E0061}">Quoted</p>', 'Quoted', '<p title="">Quoted</p>'],
+      ['<p title=\u{E0061}>Unquoted</p>', 'Unquoted', undefined],
+      ['# Notes\n\n[system]: /glossary "Glossary overview"', 'Notes', '# Notes\n\n'],
+    ]) {
+      await overlap.page.locator('#paste').click();
+      await overlap.page.locator('#text-input').fill(input);
+      await overlap.page.locator('#paste-form button[type=submit]').click();
+      await overlap.page.locator('.human.document-text').getByText(visible, { exact: true }).waitFor();
+      assert.equal(await overlap.page.locator('#clean').isEnabled(), cleaned !== undefined,
+        `Clean copy waits for changes to its output: ${visible}`);
+      if (cleaned === undefined) continue;
+      await overlap.page.locator('#clean').click();
+      assert.equal(await overlap.page.locator('#output-text').inputValue(), cleaned);
+      await overlap.page.keyboard.press('Escape');
+    }
+  } finally {
+    releaseOverlapHead();
+  }
+  await ready(overlap.page);
+  await overlap.page.locator('#clean').click();
+  assert.equal(await overlap.page.locator('#output-text').inputValue(), '# Notes\n\n');
+  assert.equal(await overlap.page.evaluate(async () => {
+    const input = '<p title=\u{E0061}>Unquoted</p>';
+    return window.Undertext.sanitize(input, await window.Undertext.scan(input));
+  }), '<p title="">Unquoted</p>');
+  await overlap.context.close();
 
   const mobile = await pageWithMonitor({ width: 390, height: 844 });
   await mobile.page.goto(site + '#example=readme-poisoned');

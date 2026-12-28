@@ -79,7 +79,11 @@ async function reportDestination(file) {
   });
   // A symlink can already point to a report that this scan has yet to create.
   if (target === undefined) return path;
-  return reportDestination(isAbsolute(target) ? target : parent + sep + target);
+  return reportDestination(isAbsolute(target) ? target : parent + sep + target).catch(error => {
+    // If the link points into a missing directory, write at the requested path.
+    if (error.code === 'ENOENT') return path;
+    throw error;
+  });
 }
 
 async function writeOutput(destination, text) {

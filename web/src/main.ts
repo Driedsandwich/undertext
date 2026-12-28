@@ -2,6 +2,7 @@ import './style.css';
 import { detectType, removalFindings, sanitize, scan } from '../../src/index.js';
 import type { Classifier } from '../../src/classify/scoring.js';
 import { needsModel, verdict } from '../../src/classify/verdict.js';
+import { union } from '../../src/detect/source.js';
 import type { FindingKind, InputType, ScanResult } from '../../src/types.js';
 import { alignBlocks, findingSummary, mechanisms, rankCards } from './blocks.js';
 import { element, findingListItem, modelCard, type ModelState } from './cards.js';
@@ -35,12 +36,13 @@ const dropIndicator = get('#drop-indicator');
 
 let model: ModelState = 'loading';
 let classifier: Classifier | undefined;
-let source: { text: string; name?: string } | undefined;
+let source: { text: string; name?: string; bom: string } | undefined;
 let result: ScanResult | undefined;
 let generation = 0;
 let fileGeneration = 0;
 let downloadName = '';
 let outputValue = '';
+let outputBom = '';
 
 const startLink = parseDemoLink(location.hash, location.search);
 for (const entry of bundledExamples.values()) {
@@ -111,8 +113,18 @@ function render(document: NonNullable<typeof source>, scanned: ScanResult, score
   if (summary.textContent !== description) summary.textContent = description;
   list.replaceChildren(...rankCards(rows).map(card => findingListItem(card, scoreState, navigate)));
   const removed = removalFindings(document.text, scanned);
+  const removedRanges = scoreState === 'loading' ? union(removed) : [];
+  let rangeIndex = 0;
   const awaitingScores = scoreState === 'loading' && scanned.findings.some(finding => {
     if (finding.verdict !== 'benign' || !needsModel(finding)) return false;
+    while (rangeIndex < removedRanges.length && removedRanges[rangeIndex].end <= finding.start) rangeIndex++;
+    const range = removedRanges[rangeIndex];
+    if (range && range.start <= finding.start && finding.end <= range.end) {
+      // An unquoted attribute taking up the whole span can still add empty quotes.
+      const addsQuotes = finding.kind === 'hidden-attribute' && range.start === finding.start && range.end === finding.end &&
+        !/["']/.test(document.text[finding.start - 1] ?? '');
+      if (!addsQuotes) return false;
+    }
     // Check the largest possible model score while still applying the fixed verdict rules.
     return verdict(finding, finding.decoded, { score: 1, label: 'instruction', nearest: [] }).verdict !== 'benign';
   });
@@ -147,10 +159,10 @@ async function updateScan() {
   }
 }
 
-function setDocument(text: string, name?: string) {
+function setDocument(text: string, name?: string, bom = '') {
   fileGeneration++;
   inputError.hidden = true;
-  source = { text, name };
+  source = { text, name, bom };
   result = undefined;
   clean.disabled = true;
   get('#document-name').textContent = name ?? 'Pasted text';
@@ -174,11 +186,12 @@ function clearExample() {
 async function openFile(selected: File) {
   const revision = ++fileGeneration;
   try {
-    // Keep the original UTF-8 BOM in the source and any clean download.
     const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await selected.arrayBuffer());
     if (revision !== fileGeneration) return;
+    // Keep the file's UTF-8 BOM for downloads, outside the document text.
+    const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
     clearExample();
-    await setDocument(text, selected.name);
+    await setDocument(text.slice(bom.length), selected.name, bom);
   } catch (error) {
     if (revision === fileGeneration) report(error);
   }
@@ -243,9 +256,10 @@ for (const control of document.querySelectorAll<HTMLButtonElement>('[data-close]
   control.addEventListener('click', () => control.closest('dialog')?.close());
 }
 
-function showOutput(title: string, text: string, message: string, filename = '') {
+function showOutput(title: string, text: string, message: string, filename = '', bom = '') {
   downloadName = filename;
   outputValue = text;
+  outputBom = bom;
   get('#output-title').textContent = title;
   const outputSummary = get('#output-summary');
   outputSummary.textContent = message;
@@ -265,7 +279,7 @@ clean.addEventListener('click', () => {
   const filename = source.name ?? ({ html: 'document.html', markdown: 'document.md', text: type.value === 'json' ? 'document.json' : 'document.txt' })[result.input.type];
   showOutput('Clean copy', sanitize(source.text, result),
     removed.length ? `Removed ${removed.length} hidden span${removed.length === 1 ? '' : 's'} · ${labels.join(' · ')}` : 'No hidden spans removed',
-    /.+\.[^.]+$/.test(filename) ? filename.replace(/(\.[^.]+)$/, '.clean$1') : `${filename}.clean.txt`);
+    /.+\.[^.]+$/.test(filename) ? filename.replace(/(\.[^.]+)$/, '.clean$1') : `${filename}.clean.txt`, source.bom);
 });
 get('#cli').addEventListener('click', () => showOutput('CLI', cliCommand, 'Scan a README and write a SARIF report.'));
 get('#mcp').addEventListener('click', () => showOutput('MCP', mcpConfig, 'Replace the absolute path with your installed package location.'));
@@ -281,7 +295,7 @@ get('#copy').addEventListener('click', async () => {
   }
 });
 download.addEventListener('click', () => {
-  const url = URL.createObjectURL(new Blob([outputValue], { type: 'text/plain;charset=utf-8' }));
+  const url = URL.createObjectURL(new Blob([outputBom, outputValue], { type: 'text/plain;charset=utf-8' }));
   const link = element('a');
   link.href = url;
   link.download = downloadName;
