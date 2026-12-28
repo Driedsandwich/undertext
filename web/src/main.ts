@@ -1,6 +1,7 @@
 import './style.css';
 import { detectType, removalFindings, sanitize, scan } from '../../src/index.js';
 import type { Classifier } from '../../src/classify/scoring.js';
+import { needsModel, verdict } from '../../src/classify/verdict.js';
 import type { FindingKind, InputType, ScanResult } from '../../src/types.js';
 import { alignBlocks, findingSummary, mechanisms, rankCards } from './blocks.js';
 import { element, findingListItem, modelCard, type ModelState } from './cards.js';
@@ -110,8 +111,13 @@ function render(document: NonNullable<typeof source>, scanned: ScanResult, score
   if (summary.textContent !== description) summary.textContent = description;
   list.replaceChildren(...rankCards(rows).map(card => findingListItem(card, scoreState, navigate)));
   const removed = removalFindings(document.text, scanned);
-  clean.textContent = `Clean copy — remove ${removed.length}`;
-  clean.disabled = false;
+  const awaitingScores = scoreState === 'loading' && scanned.findings.some(finding => {
+    if (finding.verdict !== 'benign' || !needsModel(finding)) return false;
+    // Check the largest possible model score while still applying the fixed verdict rules.
+    return verdict(finding, finding.decoded, { score: 1, label: 'instruction', nearest: [] }).verdict !== 'benign';
+  });
+  clean.textContent = awaitingScores ? 'Clean copy — scoring…' : `Clean copy — remove ${removed.length}`;
+  clean.disabled = awaitingScores;
 }
 
 function report(error: unknown) {
@@ -168,7 +174,8 @@ function clearExample() {
 async function openFile(selected: File) {
   const revision = ++fileGeneration;
   try {
-    const text = await selected.text();
+    // Keep the original UTF-8 BOM in the source and any clean download.
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await selected.arrayBuffer());
     if (revision !== fileGeneration) return;
     clearExample();
     await setDocument(text, selected.name);

@@ -31,9 +31,9 @@ Held-out metrics use the raw logistic head at a 0.50 threshold. The combined spl
 
 [Open Undertext on GitHub Pages](https://driedsandwich.github.io/undertext/).
 
-Paste a document, drop a file, or choose one of six examples. The **Human view** renders the document, the **Model view** shows source text with decoded findings, and **Clean copy** lets you copy or download the cleaned source. Scripts, link navigation, and document resource loads are disabled in the preview.
+Paste a document, drop a file, or choose one of six examples. The **Human view** renders the document, the **Model view** shows source text with decoded findings, and **Clean copy** lets you copy or download the cleaned source. Clean copy waits for model scores when they can affect what it removes. Downloads preserve a leading UTF-8 byte order mark from the input file. Scripts, link navigation, and document resource loads are disabled in the preview.
 
-Use [the poisoned README demo](https://driedsandwich.github.io/undertext/#example=readme-poisoned) for the scored view, or add `?nomodel=1` before the fragment to switch to rule-only scanning. For browser automation, `window.Undertext.ready` resolves to `true` after local model warm-up and to `false` in rule-only mode. `window.Undertext.scan` and `window.Undertext.sanitize` use the same core as the CLI. The site also serves [llms.txt](web/public/llms.txt) and the [scan result schema](web/public/schema/scan-result.schema.json).
+Use [the poisoned README demo](https://driedsandwich.github.io/undertext/#example=readme-poisoned) for the scored view, or add `?nomodel=1` before the fragment to switch to rule-only scanning. For browser automation, `window.Undertext.ready` resolves to `true` after local model warm-up and to `false` in rule-only mode. If the local classifier data cannot be loaded or fails validation, the app falls back to rule-only scanning. `window.Undertext.scan` and `window.Undertext.sanitize` use the same core as the CLI. The site also serves [llms.txt](web/public/llms.txt) and the [scan result schema](web/public/schema/scan-result.schema.json).
 
 Build with Node.js 22.12 or later.
 
@@ -66,7 +66,7 @@ Write a SARIF report for GitHub code scanning (run from a clone after `npm ci &&
 node bin/undertext.mjs scan README.md --sarif out.sarif
 ```
 
-Use `undertext` as the command after installing the cloned package globally (`npm install -g .`). Recursive folder scans include Markdown, HTML, common text and data extensions, and conventional extensionless documentation names. An explicitly supplied file may have any extension. The JSON report is an array of `ScanResult` objects. The CLI exits with **0** for a successful scan below the chosen threshold, **2** when a finding reaches the threshold, and **1** for errors. The default threshold is `instruction`. Use `--fail-on suspicious` to include suspicious findings or `--fail-on none` to suppress finding-based exit codes. Both `scan` and `clean` accept `--no-model` for offline use.
+Use `undertext` as the command after installing the cloned package globally (`npm install -g .`). Recursive folder scans include Markdown, HTML, common text and data extensions, and conventional extensionless documentation names. An explicitly supplied file may have any extension. The JSON report is an array of `ScanResult` objects. Use separate paths for JSON and SARIF, including when paths use symlinks, and keep them separate from explicitly listed input files. When scanning a folder, the CLI skips files at the specified report paths. The CLI exits with **0** for a successful scan below the chosen threshold, **2** when a finding reaches the threshold, and **1** for errors. The default threshold is `instruction`. Use `--fail-on suspicious` to include suspicious findings or `--fail-on none` to suppress finding-based exit codes. Both `scan` and `clean` accept `--no-model` for offline use.
 
 ## MCP
 
