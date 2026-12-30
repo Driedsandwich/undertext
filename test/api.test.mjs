@@ -187,3 +187,16 @@ test('text with unpaired surrogates is scanned instead of rejected', async () =>
     }
   }
 });
+
+test('sanitize keeps paired directional marks around a Japanese or Greek label', async () => {
+  const input = 'Labels: \u2066案内\u2069 and \u2066Ελένη\u2069';
+  const result = await scan(input, { useModel: false });
+  assert.equal(result.summary.benign, 4);
+  assert.equal(result.humanView, input);
+  assert.equal(sanitize(input, result), input);
+});
+
+test('scan reports mirrored brackets around right-to-left text', async () => {
+  const result = await scan('Title: \u2067[אב]\u2069', { useModel: false });
+  assert.deepEqual(result.findings.map(finding => finding.decoded), ['Title: [בא]', 'Title: [בא]']);
+});

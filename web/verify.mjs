@@ -153,6 +153,19 @@ try {
   assert.equal(await page.locator('.human.document-text a').textContent(), 'linked text');
   assert.equal(await page.locator('.human.document-text a').getAttribute('href'), null);
 
+  await page.locator('#type').selectOption('markdown');
+  const bomMarkdown = '\uFEFF> [Trail map](/map)\n>\n> <mark>Caf&eacute; ☕</mark>\n\n`finish`';
+  await page.locator('#paste').click();
+  await page.evaluate(value => navigator.clipboard.writeText(value), bomMarkdown);
+  await page.locator('#text-input').selectText();
+  await page.keyboard.press('ControlOrMeta+V');
+  assert.equal(await page.locator('#text-input').inputValue(), bomMarkdown);
+  await page.locator('#paste-form button[type=submit]').click();
+  assert.equal(await page.locator('.human.document-text blockquote a').textContent(), 'Trail map');
+  assert.equal(await page.locator('.human.document-text mark').textContent(), 'Café ☕');
+  assert.equal(await page.locator('.human.document-text code').textContent(), 'finish');
+  await page.locator('#type').selectOption('auto');
+
   await page.locator('#paste').click();
   await page.locator('#text-input').fill('<!doctype html><h1>Safe preview</h1><img src="/undertext/sample-image.png"><script>window.previewScriptRan = true</script><style>.hidden{display:none}</style><p class="hidden">Hidden sample.</p>');
   await page.locator('#paste-form button[type=submit]').click();

@@ -22,6 +22,25 @@ EditMap.prototype.consume = function consume(events) {
   this.index.clear();
 };
 
+// For every closing `*` or `_`, micromark walks back over the whole text to find an opener.
+// When no earlier sequence of that marker can open, the walk cannot succeed: clear the flag
+// first. A sequence that can also open keeps it, because the rule of three reads both flags.
+const attention = parse().constructs.insideSpan.null
+  ?.find(construct => 'name' in construct && construct.name === 'attention');
+const resolveAttention = attention?.resolveAll;
+if (attention && resolveAttention) {
+  attention.resolveAll = (events, context) => {
+    const openers = new Set<number>();
+    for (const [event, token] of events) {
+      if (event !== 'enter' || token.type !== 'attentionSequence') continue;
+      const marker = context.sliceSerialize(token).charCodeAt(0);
+      if (token._close && !token._open && !openers.has(marker)) token._close = false;
+      if (token._open) openers.add(marker);
+    }
+    return resolveAttention(events, context);
+  };
+}
+
 const suppress = new Set(['definition', 'reference', 'resource', 'image', 'codeFencedFence']);
 const mapped = new Set(['data', 'autolinkProtocol', 'autolinkEmail', 'codeTextData', 'codeFlowValue']);
 const unescape = (text: string) => decodeHTMLStrict(text.replace(/\\([!-/:-@\[-`{-~])/g, '$1'));
