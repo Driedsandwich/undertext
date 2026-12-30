@@ -16,14 +16,14 @@ const voidTags = new Set(['br', 'hr', 'wbr']);
 const blockTags = new Set('blockquote dl figure h1 h2 h3 h4 h5 h6 hr ol p pre table ul'.split(' '));
 type PreviewNode = RootContent | { type: 'root'; children: RootContent[] };
 
-function offsets(node: PreviewNode): Range | undefined {
+function offsets(node: PreviewNode, offset = 0): Range | undefined {
   const start = 'position' in node ? node.position?.start.offset : undefined;
   const end = 'position' in node ? node.position?.end.offset : undefined;
-  return start === undefined || end === undefined ? undefined : { start, end };
+  return start === undefined || end === undefined ? undefined : { start: start + offset, end: end + offset };
 }
 
-function appendPreview(node: PreviewNode, parent: Node, range: Range, mapped: ReturnType<typeof humanView>, inherited?: Range) {
-  const ownRange = node.type === 'root' ? undefined : offsets(node);
+function appendPreview(node: PreviewNode, parent: Node, range: Range, mapped: ReturnType<typeof humanView>, offset: number, inherited?: Range) {
+  const ownRange = node.type === 'root' ? undefined : offsets(node, offset);
   if (ownRange && (ownRange.start >= range.end || ownRange.end <= range.start)) return;
   const bounds = ownRange ?? inherited;
   if (node.type === 'text' && bounds) {
@@ -41,17 +41,17 @@ function appendPreview(node: PreviewNode, parent: Node, range: Range, mapped: Re
     return;
   }
   if (node.type === 'root') {
-    for (const child of node.children) appendPreview(child, parent, range, mapped, bounds);
+    for (const child of node.children) appendPreview(child, parent, range, mapped, offset, bounds);
     return;
   }
   if (node.type !== 'element' || drop.has(node.tagName)) return;
   const element = node;
   if (!allowed.has(element.tagName)) {
-    for (const child of element.children) appendPreview(child, parent, range, mapped, bounds);
+    for (const child of element.children) appendPreview(child, parent, range, mapped, offset, bounds);
     return;
   }
   const container = document.createElement(element.tagName);
-  for (const child of element.children) appendPreview(child, container, range, mapped, bounds);
+  for (const child of element.children) appendPreview(child, container, range, mapped, offset, bounds);
   if (container.hasChildNodes() || (ownRange && ownRange.start >= range.start && voidTags.has(element.tagName))) {
     parent.appendChild(container);
   }
@@ -73,10 +73,17 @@ export function createPreview(input: string, type: InputType) {
   const mapped = humanView(input, type);
   mapped.mapping = mapped.mapping.filter(item => item.viewEnd > item.viewStart).sort((a, b) => a.start - b.start);
   const markdown = type === 'markdown' ? fromMarkdown(input) : undefined;
-  const tree = markdown ? raw(toHast(markdown, { allowDangerousHtml: true }), { file: new VFile(input) }) : type === 'html' ? fromHtml(input) : undefined;
+  // Markdown positions omit a leading BOM, but view mappings and findings count it.
+  const bom = markdown && input.startsWith('\uFEFF') ? 1 : 0;
+  const tree = markdown ? raw(toHast(markdown, { allowDangerousHtml: true }), { file: new VFile(input.slice(bom)) }) : type === 'html' ? fromHtml(input) : undefined;
   let boundaries: number[];
   if (markdown) {
-    boundaries = markdown.children.flatMap(node => node.position?.start.offset ?? []);
+    boundaries = markdown.children.flatMap(node => {
+      const start = node.position?.start.offset;
+      if (start === undefined) return [];
+      // Keep the BOM in the source row for a block that starts immediately after it.
+      return start === 0 ? 0 : start + bom;
+    });
   } else if (tree) {
     boundaries = [];
     htmlBoundaries(tree, boundaries);
@@ -89,7 +96,7 @@ export function createPreview(input: string, type: InputType) {
     render(range: Range): Node {
       if (!tree) return document.createTextNode(viewSlice(mapped, range));
       const fragment = document.createElement('div');
-      appendPreview(tree, fragment, range, mapped);
+      appendPreview(tree, fragment, range, mapped, bom);
       return DOMPurify.sanitize(fragment.innerHTML, {
         ALLOWED_TAGS: tags,
         ALLOWED_ATTR: [],

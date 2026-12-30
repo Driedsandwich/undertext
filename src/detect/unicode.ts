@@ -71,6 +71,27 @@ export function zeroWidth(source: Source): Detection[] {
   return findings;
 }
 
+const selector = /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]+/gu;
+
+function variationSelectors(source: Source): Detection[] {
+  const findings: Detection[] = [];
+  for (const match of source.text.matchAll(selector)) {
+    const marks = [...match[0]].map(character => character.codePointAt(0)!);
+    const before = source.text.slice(Math.max(0, match.index - 2), match.index);
+    // One selector picks a glyph for the character before it. The supplementary ones belong to
+    // ideographs, and editors sometimes repeat the text or emoji style selector.
+    const repeatedStyle = marks.length < 8 && marks.every(mark => mark === 0xFE0E || mark === 0xFE0F);
+    const ideograph = /[\p{Script=Han}\p{Unified_Ideograph}]$/u.test(before);
+    if (repeatedStyle || (marks.length === 1 && (marks[0] < 0xE0100 || ideograph))) continue;
+    const bytes = Uint8Array.from(marks, mark => mark < 0xE0100 ? mark - 0xFE00 : mark - 0xE0100 + 16);
+    const text = new TextDecoder().decode(bytes);
+    const decoded = /^[^\p{C}\uFFFD]+$/u.test(text.replace(/[\t\r\n]/g, ' ')) ? text : '';
+    findings.push(source.span('zero-width', match.index, match.index + match[0].length, decoded,
+      decoded ? 'Variation selectors encode readable text.' : 'Variation selectors outside recognized text uses.'));
+  }
+  return findings;
+}
+
 function legitimateBidi(line: string): Set<number> {
   const preserve = new Set<number>();
   const stack: { mark: string; index: number }[] = [];
@@ -88,7 +109,8 @@ function legitimateBidi(line: string): Set<number> {
     if (/[\u202D\u202E]/u.test(content)) continue;
     const surrounding = line.slice(0, top.index) + line.slice(match.index + 1);
     const leftOrFirst = /^[\u202A\u2066\u2068]$/.test(top.mark);
-    if (rtl.test(content) || (/[\p{Script=Latin}\d]/u.test(content) && (leftOrFirst || rtl.test(surrounding)))) {
+    const matchingText = leftOrFirst ? /[\p{L}\p{Nd}]/u : /[\p{Script=Latin}\d]/u;
+    if (rtl.test(content) || (matchingText.test(content) && (leftOrFirst || rtl.test(surrounding)))) {
       preserve.add(top.index);
       preserve.add(match.index);
     }
@@ -102,7 +124,7 @@ function visualText(line: string): string {
   const proxy = characters.map(character => character.length === 1 ? character :
     (rtl.test(character) ? 'א' : /\p{L}/u.test(character) ? 'A' : '\uFFFC')).join('');
   const levels = bidi.getEmbeddingLevels(proxy);
-  const mirrored = bidi.getMirroredCharactersMap(proxy, levels);
+  const mirrored = bidi.getMirroredCharactersMap(proxy, levels.levels);
   const clusterId: number[] = [];
   const clusters: string[] = [];
   for (const { segment } of graphemes.segment(line)) {
@@ -151,9 +173,12 @@ export function bidiControls(source: Source): Detection[] {
 }
 
 export const detectTags = (input: string) => tags(new Source(input));
-export const detectZeroWidth = (input: string) => zeroWidth(new Source(input));
+export const detectZeroWidth = (input: string) => {
+  const source = new Source(input);
+  return [...zeroWidth(source), ...variationSelectors(source)].sort((a, b) => a.start - b.start);
+};
 export const detectBidiControls = (input: string) => bidiControls(new Source(input));
 
 export function invisibleFindings(source: Source): Detection[] {
-  return [...tags(source), ...zeroWidth(source), ...bidiControls(source)].sort((a, b) => a.start - b.start);
+  return [...tags(source), ...zeroWidth(source), ...variationSelectors(source), ...bidiControls(source)].sort((a, b) => a.start - b.start);
 }
